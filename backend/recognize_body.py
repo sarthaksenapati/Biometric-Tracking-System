@@ -26,6 +26,9 @@ def recognize_body():
             body_crop = frame[y1:y2, x1:x2]
             emb = reid.get_embedding(body_crop)
 
+            if emb is None:
+                continue
+
             person, score = find_best_match(emb, db)
 
             cv2.rectangle(frame, (x1,y1),(x2,y2),(255,0,0),2)

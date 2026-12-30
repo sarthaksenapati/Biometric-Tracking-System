@@ -29,12 +29,12 @@ def recognize_gait():
             x1, y1 = max(0, x1), max(0, y1)
             x2, y2 = min(w, x2), min(h, y2)
 
-            body_crop = frame[y1:y2, x1:x2]
-
-            frame_sequence.append(body_crop)
+            outline = gait_model.silhouette(det["mask"])
+            if outline is not None:
+                frame_sequence.append(outline)
 
             if len(frame_sequence) > 20:
-                emb = gait_model.extract_gait_embedding(frame_sequence[-20:])
+                emb = gait_model.get_embedding(frame_sequence[-20:])
                 person, score = find_best_match(emb, db)
 
                 cv2.putText(frame, f"{person} ({score:.2f})",

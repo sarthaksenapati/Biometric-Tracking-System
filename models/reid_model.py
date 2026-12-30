@@ -7,7 +7,12 @@ import torch.nn.functional as F
 import torchvision.transforms as transforms
 import numpy as np
 import cv2
+import logging
 import os
+
+from utils.config import REID_WEIGHTS
+
+log = logging.getLogger(__name__)
 
 
 # ── Primitives ────────────────────────────────────────────────────────────────
@@ -137,7 +142,7 @@ class OSNet(nn.Module):
     Head:
       conv5: ConvBnRelu(512,512,1)
       gap:   AdaptiveAvgPool2d(1)
-      fc:    Sequential( Linear(512,512), BN1d(512) )
+      fc:    Sequential( Linear(512,512), BN1d(512), ReLU )
              keys: fc.0 = Linear, fc.1 = BN1d
       classifier: Linear(512, 751)
     """
@@ -169,7 +174,8 @@ class OSNet(nn.Module):
 
         self.fc = nn.Sequential(
             nn.Linear(512, 512),
-            nn.BatchNorm1d(512)
+            nn.BatchNorm1d(512),
+            nn.ReLU(inplace=True)
         )
 
         self.classifier = nn.Linear(512, num_classes)
@@ -190,74 +196,52 @@ class OSNet(nn.Module):
 # ── ReIDModel wrapper ─────────────────────────────────────────────────────────
 
 class ReIDModel:
-    WEIGHTS_PATH = "osnet_x1_0_msmt17.pth"
+    """Body embeddings. Without the OSNet weights, `available` is False and every
+    embedding is None: a general image model is not a usable substitute."""
 
-    def __init__(self, weights_path=None):
+    def __init__(self, weights_path=REID_WEIGHTS):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        path = weights_path or self.WEIGHTS_PATH
-
-        if os.path.exists(path):
-            self.model = self._load_osnet(path)
-        else:
-            print(f"[ReIDModel] ⚠️  {path} not found — ResNet50 fallback")
-            self.model = self._fallback_resnet()
-
-        self.model.eval()
-
+        self.model = None
+        if not os.path.exists(weights_path):
+            log.warning("Body matching is OFF: %s not found. "
+                        "Run: python -m scripts.download_weights", weights_path)
+            return
+        self.model = self._load(weights_path)
         self.transform = transforms.Compose([
             transforms.ToPILImage(),
             transforms.Resize((256, 128)),
             transforms.ToTensor(),
-            transforms.Normalize(
-                mean=[0.485, 0.456, 0.406],
-                std= [0.229, 0.224, 0.225]
-            )
+            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
         ])
+        log.info("Body model running on %s", self.device)
 
-    def _load_osnet(self, path):
-        model = OSNet(num_classes=751)
-        state = torch.load(path, map_location=self.device)
-        if "state_dict" in state:
-            state = state["state_dict"]
-        state = {k.replace("module.", ""): v for k, v in state.items()}
+    @property
+    def available(self) -> bool:
+        return self.model is not None
 
-        model_state = model.state_dict()
-        matched   = {k: v for k, v in state.items()
-                     if k in model_state and v.shape == model_state[k].shape}
-        unmatched = [k for k in state if k not in matched]
-
-        model_state.update(matched)
-        model.load_state_dict(model_state, strict=False)
-
-        print(f"[ReIDModel] ✅ OSNet: {len(matched)}/{len(state)} layers loaded on {self.device}")
-        if unmatched:
-            print(f"[ReIDModel] ⚠️  Unmatched ({len(unmatched)}): {unmatched[:5]}")
-        else:
-            print(f"[ReIDModel] ✅ All keys matched — perfect load.")
-
-        return model.to(self.device)
-
-    def _fallback_resnet(self):
-        import torchvision.models as models
-        m = nn.Sequential(*list(models.resnet50(pretrained=True).children())[:-1])
-        return m.to(self.device)
+    def _load(self, path):
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        state = state.get("state_dict", state)
+        # The classifier is only used for training, and its size varies by dataset.
+        state = {k.removeprefix("module."): v for k, v in state.items()}
+        state = {k: v for k, v in state.items() if not k.startswith("classifier.")}
+        model = OSNet()
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        missing = [k for k in missing if not k.startswith("classifier.")]
+        if missing or unexpected:
+            raise RuntimeError(f"{path} does not match OSNet x1.0: "
+                               f"missing={missing[:3]} unexpected={unexpected[:3]}")
+        return model.to(self.device).eval()
 
     def get_embedding(self, image):
-        if image is None or image.size == 0:
+        if self.model is None or image is None or image.size == 0:
             return None
         h, w = image.shape[:2]
         if w < 40 or h < 80:
             return None
-        try:
-            rgb    = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-            tensor = self.transform(rgb).unsqueeze(0).to(self.device)
-            with torch.no_grad():
-                feat = self.model(tensor)
-            emb  = feat.squeeze().cpu().numpy().astype(np.float32)
-            norm = np.linalg.norm(emb)
-            if norm == 0:
-                return None
-            return emb / norm
-        except Exception as e:
-            print(f"[ReIDModel] Error: {e}")
-            return None
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        with torch.inference_mode():
+            feat = self.model(self.transform(rgb).unsqueeze(0).to(self.device))
+        emb = feat.squeeze().cpu().numpy().astype(np.float32)
+        norm = np.linalg.norm(emb)
+        return emb / norm if norm > 0 else None

@@ -5,8 +5,9 @@ import numpy as np
 from models.face_model import FaceRecognizer
 from models.detector import PersonDetector
 from utils.embeddings import save_embedding
+from config import DROIDCAM_IP, DROIDCAM_PORT
 
-DROIDCAM_URL = "http://192.168.220.178:4747/video"
+DROIDCAM_URL = f"http://{DROIDCAM_IP}:{DROIDCAM_PORT}/video"
 
 
 def select_camera():
