@@ -1,78 +1,66 @@
-# utils/admin_controls.py
-# Runtime admin controls for MultiCameraTracker
-# Call these from a separate terminal while the tracker is running
-# Usage: python -m utils.admin_controls <command> [args]
+"""Manage people from the command line.
 
-import json
-import os
+    python -m utils.admin_controls list
+    python -m utils.admin_controls name Person_2 Ranjan      enrol an unknown person
+    python -m utils.admin_controls rename Ranjan "Ranjan K"
+    python -m utils.admin_controls delete Ranjan             erase face, body and history
+    python -m utils.admin_controls clear_cache
+    python -m utils.admin_controls reset_unknown
+
+name, clear_cache and reset_unknown need the tracker to be running.
+"""
+
+import argparse
 import sys
-import time
 
-CONTROL_FILE = "tracker_admin.json"
-
-
-def send_command(command: dict):
-    """Write a command to the control file for the tracker to pick up."""
-    command["timestamp"] = time.time()
-    with open(CONTROL_FILE, "w") as f:
-        json.dump(command, f, indent=2)
-    print(f"[ADMIN] Command sent: {command}")
+from storage.db import Database
 
 
-def clear_unknown_persons():
-    """Delete unknown_persons.json so AutoEnroller starts fresh."""
-    if os.path.exists("unknown_persons.json"):
-        os.remove("unknown_persons.json")
-        print("[ADMIN] Cleared unknown_persons.json")
-    send_command({"action": "reset_enroller"})
+def show(db: Database):
+    print("Enrolled:")
+    for p in db.list_persons():
+        print(f"  {p['name']:20s} {', '.join(p['modalities'])}")
+    print("Unknown (from the last tracker update):")
+    for u in (db.live_state() or {}).get("unknown_people", []):
+        print(f"  {u['label']:20s} {u['faces']} face samples"
+              f"{'' if u['ready'] else '  (not enough to name yet)'}")
 
 
-def rename_person(label: str, new_name: str):
-    """Rename a Person_N to a real name."""
-    send_command({"action": "rename", "label": label, "new_name": new_name})
+def main(argv=None, db: Database | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("list")
+    for command, args in (("name", ("label", "new_name")), ("rename", ("old", "new_name")),
+                          ("delete", ("person",)), ("clear_cache", ()),
+                          ("reset_unknown", ())):
+        p = sub.add_parser(command)
+        for arg in args:
+            p.add_argument(arg)
+    args = parser.parse_args(argv)
+    db = db or Database()
 
+    try:
+        if args.command == "list":
+            show(db)
+            return 0
+        if args.command == "rename":
+            db.rename_person(args.old, args.new_name)
+            print(f"OK: {args.old} renamed to {args.new_name}")
+            return 0
+        if args.command == "delete":
+            db.delete_person(args.person)
+            print(f"OK: {args.person} and their history were erased")
+            return 0
+    except ValueError as e:
+        print(f"Error: {e}")
+        return 1
 
-def force_register(label: str):
-    """Force promote a Person_N to embeddings_db immediately."""
-    send_command({"action": "force_promote", "label": label})
-
-
-def list_persons():
-    """List all currently tracked unknown persons."""
-    send_command({"action": "list"})
-
-
-def clear_cache():
-    """Clear the shared identity cache."""
-    send_command({"action": "clear_cache"})
-
-
-def reset_enroller():
-    """Reset the AutoEnroller completely — clears all Person_N candidates."""
-    send_command({"action": "reset_enroller"})
+    extra = {"label": args.label, "name": args.new_name} if args.command == "name" else {}
+    result = db.wait_for_command(db.send_command(args.command, **extra))
+    print(result or "Error: the tracker did not answer. Is it running?")
+    return 0 if result and result.startswith("OK") else 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage:")
-        print("  python -m utils.admin_controls reset_enroller")
-        print("  python -m utils.admin_controls rename Person_2 Ranjan")
-        print("  python -m utils.admin_controls force_promote Person_2")
-        print("  python -m utils.admin_controls list")
-        print("  python -m utils.admin_controls clear_cache")
-        sys.exit(0)
-
-    cmd = sys.argv[1]
-
-    if cmd == "reset_enroller":
-        reset_enroller()
-    elif cmd == "rename" and len(sys.argv) == 4:
-        rename_person(sys.argv[2], sys.argv[3])
-    elif cmd == "force_promote" and len(sys.argv) == 3:
-        force_register(sys.argv[2])
-    elif cmd == "list":
-        list_persons()
-    elif cmd == "clear_cache":
-        clear_cache()
-    else:
-        print(f"Unknown command: {cmd}")
+    sys.exit(main())
