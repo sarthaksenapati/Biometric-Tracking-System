@@ -1,53 +1,28 @@
-# utils/similarity.py
-
 import numpy as np
 
 
-def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    a = a.flatten().astype(np.float32)
-    b = b.flatten().astype(np.float32)
-    denom = np.linalg.norm(a) * np.linalg.norm(b)
-    return float(np.dot(a, b) / denom) if denom > 1e-8 else 0.0
+def cosine_similarity(query, reference) -> float | None:
+    """Cosine similarity of a vector against one reference vector, or against the
+    closest of several, given as (N, dim). None if they cannot be compared."""
+    if query is None or reference is None:
+        return None
+    q = np.asarray(query, dtype=np.float32).flatten()
+    ref = np.atleast_2d(np.asarray(reference, dtype=np.float32))
+    if ref.shape[1] != q.shape[0]:
+        return None
+    norms = np.linalg.norm(ref, axis=1)
+    q_norm = np.linalg.norm(q)
+    if q_norm < 1e-8 or not (norms > 1e-8).any():
+        return None
+    ref, norms = ref[norms > 1e-8], norms[norms > 1e-8]
+    return float(np.max(ref @ q / (norms * q_norm)))
 
 
-def find_best_match(query_embedding: np.ndarray,
-                    db: dict,
-                    threshold: float = 0.45) -> tuple[str, float]:
-    """
-    Match query_embedding against a database of embeddings.
-    Handles both:
-      - Single embeddings  shape (512,)
-      - Multi-exemplar     shape (N, 512)  ← new body registration format
-    For multi-exemplar, takes the MAX similarity across all stored samples.
-    """
-    if query_embedding is None:
-        return "Unknown", 0.0
-
-    query = query_embedding.flatten().astype(np.float32)
-    query = query / (np.linalg.norm(query) + 1e-8)
-
-    best_name  = "Unknown"
-    best_score = 0.0
-
-    for person_name, emb in db.items():
-        emb = np.array(emb, dtype=np.float32)
-
-        # Handle multi-exemplar stacks (N, dim)
-        if emb.ndim == 2:
-            scores = []
-            for row in emb:
-                row = row / (np.linalg.norm(row) + 1e-8)
-                scores.append(cosine_similarity(query, row))
-            score = max(scores)   # best match across all exemplars
-        else:
-            emb   = emb / (np.linalg.norm(emb) + 1e-8)
-            score = cosine_similarity(query, emb)
-
-        if score > best_score:
-            best_score = score
-            best_name  = person_name
-
-    if best_score < threshold:
-        return "Unknown", best_score
-
-    return best_name, best_score
+def find_best_match(query, db: dict, threshold: float = 0.45) -> tuple[str, float]:
+    """The best name in {name: embedding}, or 'Unknown' below the threshold."""
+    best_name, best_score = "Unknown", 0.0
+    for name, reference in db.items():
+        score = cosine_similarity(query, reference)
+        if score is not None and score > best_score:
+            best_name, best_score = name, score
+    return (best_name if best_score >= threshold else "Unknown"), best_score
