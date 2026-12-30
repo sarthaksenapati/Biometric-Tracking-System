@@ -1,0 +1,19 @@
+groups:
+  - name: biometric
+    rules:
+      # The tracker raises its own camera alerts but cannot report its own death.
+      - alert: TrackerDown
+        expr: up{job="tracker"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "The tracker is not running"}
+      - alert: CameraOffline
+        expr: biometric_camera_up == 0
+        for: 30s
+        labels: {severity: error}
+        annotations: {summary: "Camera {{ $labels.cam_id }} is offline"}
+      - alert: FrameErrors
+        expr: rate(biometric_frame_errors_total[1m]) > 0
+        for: 1m
+        labels: {severity: error}
+        annotations: {summary: "Camera {{ $labels.cam_id }} frames are failing"}
