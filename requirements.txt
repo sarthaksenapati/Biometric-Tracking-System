@@ -1,42 +1,19 @@
-# Core Deep Learning
-torch
-torchvision
-torchaudio
+# Tested together on Python 3.13. For an NVIDIA GPU, install torch and torchvision
+# from https://pytorch.org first, and use onnxruntime-gpu instead of onnxruntime.
+torch==2.12.0
+torchvision==0.27.0
+ultralytics==8.4.42
+lap==0.5.13
+insightface==0.7.3
+onnxruntime==1.25.1
+opencv-python==4.13.0.92
+numpy==2.2.6
 
-# Computer Vision
-ultralytics
-opencv-python
-
-# Data handling
-numpy
-pandas
-scikit-learn
-
-# Face Recognition
-deepface
-insightface
-onnxruntime
-
-# Person Re-Identification
-torchreid
-
-# Backend API
-fastapi
+fastapi==0.115.0
 uvicorn
+streamlit==1.37.0
+prometheus-client==0.25.0
+prometheus-fastapi-instrumentator==7.1.0
 
-# Database
-psycopg2-binary
-
-# Redis
-redis
-
-# Dashboard
-streamlit
-
-# Monitoring
-prometheus-client
-prometheus-fastapi-instrumentator
-
-# Utilities & Visualization
-matplotlib
-pillow
+gdown==6.0.0            # scripts.download_weights
+scikit-learn==1.7.1     # scripts.evaluate

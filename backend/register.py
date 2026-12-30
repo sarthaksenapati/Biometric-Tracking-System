@@ -7,9 +7,6 @@ from models.detector import PersonDetector
 from utils.embeddings import save_embedding
 from config import DROIDCAM_IP, DROIDCAM_PORT
 
-# Derived from config.py (single source of truth) — previously this file
-# hardcoded a different IP than config.py / register_body.py / register_gait.py,
-# so the face-registration camera could silently point at the wrong device.
 DROIDCAM_URL = f"http://{DROIDCAM_IP}:{DROIDCAM_PORT}/video"
 
 

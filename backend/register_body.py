@@ -55,6 +55,10 @@ def register_body(person_id: str):
 
     detector = PersonDetector()
     reid     = ReIDModel()
+    if not reid.available:
+        print("[REGISTER] ❌ Body weights missing. Run: python -m scripts.download_weights")
+        cap.release()
+        return
 
     print(f"\n[REGISTER] Registering body for: {person_id}")
     print(f"  Total samples needed : {TARGET_TOTAL} ({SAMPLES_PER_ANGLE} per angle)")

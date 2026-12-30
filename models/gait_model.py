@@ -1,38 +1,34 @@
-# models/gait_model.py — GPU-accelerated GEI (keeps your approach, adds GPU)
+"""Gait Energy Image: the average of size-normalised body outlines."""
 
 import cv2
-import torch
 import numpy as np
+
+HEIGHT, WIDTH = 128, 64
 
 
 class GaitModel:
-    def __init__(self):
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        print(f"[Gait] ✅  GEI gait model on {self.device}")
-
-    def get_silhouette(self, frame: np.ndarray) -> np.ndarray | None:
-        if frame is None or frame.size == 0:
+    @staticmethod
+    def silhouette(mask: np.ndarray | None) -> np.ndarray | None:
+        """Scale an outline to a fixed height and centre it, so distance from the
+        camera and position in the frame do not affect the result."""
+        if mask is None or not mask.any():
             return None
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        blur = cv2.GaussianBlur(gray, (5, 5), 0)
-        _, thresh = cv2.threshold(blur, 50, 255, cv2.THRESH_BINARY)
-        return cv2.resize(thresh, (64, 128))
+        rows = np.flatnonzero(mask.any(axis=1))
+        body = mask[rows[0]:rows[-1] + 1].astype(np.uint8)
+        if body.shape[0] < 40:
+            return None
+        width = max(1, round(body.shape[1] * HEIGHT / body.shape[0]))
+        body = cv2.resize(body, (width, HEIGHT), interpolation=cv2.INTER_NEAREST)
 
-    def get_embedding(self, frame_sequence: list) -> np.ndarray | None:
-        silhouettes = []
-        for frame in frame_sequence:
-            sil = self.get_silhouette(frame)
-            if sil is not None:
-                silhouettes.append(sil)
+        centre = int(round(np.nonzero(body)[1].mean()))
+        padded = np.pad(body, ((0, 0), (WIDTH, WIDTH)))
+        start = centre + WIDTH - WIDTH // 2
+        return padded[:, start:start + WIDTH].astype(np.float32)
 
+    def get_embedding(self, silhouettes: list) -> np.ndarray | None:
+        silhouettes = [s for s in silhouettes if s is not None]
         if not silhouettes:
             return None
-
-        # Stack → GPU tensor → mean (GEI) → normalize
-        arr    = np.stack(silhouettes).astype(np.float32) / 255.0   # [N, 128, 64]
-        tensor = torch.from_numpy(arr).to(self.device)              # GPU
-        gei    = tensor.mean(dim=0).flatten()                        # [8192]  GPU mean
-        norm   = torch.norm(gei)
-        if norm < 1e-8:
-            return None
-        return (gei / norm).cpu().numpy().astype(np.float32)        # back to numpy
+        gei = np.mean(silhouettes, axis=0).flatten()
+        norm = np.linalg.norm(gei)
+        return (gei / norm).astype(np.float32) if norm > 1e-8 else None

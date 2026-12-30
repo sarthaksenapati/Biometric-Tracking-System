@@ -58,7 +58,7 @@ def register_gait(person_id: str):
     print("  Press 's' to save each sequence when ready | ESC to cancel\n")
 
     sequences_collected = []   # list of embeddings, one per walk
-    frame_sequence      = []   # rolling buffer of body crops
+    frame_sequence      = []   # rolling buffer of body outlines
 
     while len(sequences_collected) < TARGET_SEQUENCES:
         ret, frame = cap.read()
@@ -75,12 +75,12 @@ def register_gait(person_id: str):
             x1, y1 = max(0, x1), max(0, y1)
             x2, y2 = min(w, x2), min(h, y2)
 
-            body_crop = frame[y1:y2, x1:x2]
-            if body_crop.size == 0:
+            outline = gait_model.silhouette(det["mask"])
+            if outline is None:
                 continue
 
             # Rolling window
-            frame_sequence.append(body_crop)
+            frame_sequence.append(outline)
             if len(frame_sequence) > MAX_FRAMES:
                 frame_sequence.pop(0)
 
@@ -130,16 +130,7 @@ def register_gait(person_id: str):
 
             try:
                 # Extract embedding from current rolling window
-                if hasattr(gait_model, 'get_embedding'):
-                    emb = gait_model.get_embedding(frame_sequence[-MAX_FRAMES:])
-                elif hasattr(gait_model, 'extract_gait_embedding'):
-                    emb = gait_model.extract_gait_embedding(
-                        frame_sequence[-MAX_FRAMES:]
-                    )
-                else:
-                    print("  ❌ GaitModel has no get_embedding or "
-                          "extract_gait_embedding method")
-                    break
+                emb = gait_model.get_embedding(frame_sequence)
 
                 if emb is not None:
                     emb = emb / (np.linalg.norm(emb) + 1e-8)

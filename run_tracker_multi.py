@@ -1,92 +1,46 @@
-# run_tracker_multi.py
-#
-# Runs the multi-camera tracker with OpenCV live video window.
-# Writes tracker_state.json every second so the Streamlit dashboard
-# can read it without needing to load models or open cameras itself.
-#
-# USAGE:
-#   Terminal 1:  python run_tracker_multi.py
-#   Terminal 2:  python -m streamlit run dashboard.py
-#
-# CAMERA CONFIG:
-#   Edit config.py in the project root to change IP, sources, or locations.
-#   You never need to touch this file for camera changes.
+"""Runs the tracker for every camera in config.py.
 
-import time
-import json
-import threading
+    python run_tracker_multi.py                 live video window, ESC to quit
+    python run_tracker_multi.py --headless      no window, Ctrl+C to quit
+"""
+
+import argparse
+import logging
+
 from prometheus_client import start_http_server
-from core.multi_tracker import MultiCameraTracker
-from config import CAMERA_SOURCES, CAMERA_LOCATIONS   # ← all camera config lives here
 
-# Start Prometheus metrics HTTP server
-METRICS_PORT = 8001
-start_http_server(METRICS_PORT)
-print(f"[METRICS] Prometheus metrics exposed on port {METRICS_PORT}")
+from utils.config import METRICS_HOST, METRICS_PORT
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Constants
-# ─────────────────────────────────────────────────────────────────────────────
 
-STATE_WRITE_INTERVAL = 1          # seconds between dashboard state writes
-STATE_FILE           = "tracker_state.json"
+def main(sources=None, locations=None):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--headless", action="store_true", help="do not open a video window")
+    parser.add_argument("--duration", type=float, help="stop after this many seconds")
+    if sources is None:
+        parser.add_argument("--source", action="append", metavar="SRC",
+                            help="webcam number, URL or video file, instead of config.py "
+                                 "(repeat for more cameras)")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
 
-# ─────────────────────────────────────────────────────────────────────────────
-# State writer — background thread, writes JSON for Streamlit dashboard
-# ─────────────────────────────────────────────────────────────────────────────
-
-def state_writer(tracker: MultiCameraTracker, stop_event: threading.Event):
-    """
-    Every STATE_WRITE_INTERVAL seconds, dump structured tracker data
-    to tracker_state.json so the Streamlit dashboard can read it.
-    """
-    while not stop_event.is_set():
+    if sources is None and args.source:
+        sources = {i: int(s) if s.isdigit() else s for i, s in enumerate(args.source)}
+        locations = {i: f"Camera {i}" for i in sources}
+    elif sources is None:
         try:
-            data = tracker.get_structured_data()
-            data["written_at"]    = time.time()
-            data["retention_min"] = tracker.identity_manager.RETENTION_SECONDS // 60
+            from config import CAMERA_LOCATIONS, CAMERA_SOURCES
+        except ModuleNotFoundError:
+            parser.error("config.py not found. Copy config.example.py to config.py first.")
+        sources, locations = CAMERA_SOURCES, CAMERA_LOCATIONS
 
-            with open(STATE_FILE, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+    from core.multi_tracker import MultiCameraTracker
+    start_http_server(METRICS_PORT, addr=METRICS_HOST)
+    logging.info("Metrics on http://%s:%s/metrics", METRICS_HOST, METRICS_PORT)
+    MultiCameraTracker(sources, locations).run(display=not args.headless,
+                                               duration=args.duration)
 
-        except Exception as e:
-            print(f"[STATE] ⚠️  Could not write state file: {e}")
-
-        stop_event.wait(STATE_WRITE_INTERVAL)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Main
-# ─────────────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-
-    # Print the active camera config so you can verify on startup
-    print("\n[CONFIG] Camera sources loaded from config.py:")
-    for cam_id, source in CAMERA_SOURCES.items():
-        location = CAMERA_LOCATIONS.get(cam_id, f"Cam{cam_id}")
-        print(f"         Cam{cam_id} → '{location}'  (source={source})")
-    print()
-
-    tracker = MultiCameraTracker(
-        cam_sources   = CAMERA_SOURCES,
-        cam_locations = CAMERA_LOCATIONS,
-    )
-
-    # Start background state writer thread
-    stop_event    = threading.Event()
-    writer_thread = threading.Thread(
-        target=state_writer,
-        args=(tracker, stop_event),
-        name="StateWriterThread",
-        daemon=True,
-    )
-    writer_thread.start()
-    print(f"[STATE] 📝 Writing dashboard state to '{STATE_FILE}' "
-          f"every {STATE_WRITE_INTERVAL}s\n")
-
-    try:
-        tracker.run()   # blocking — shows OpenCV window, press ESC to quit
-    finally:
-        stop_event.set()
-        writer_thread.join(timeout=3)
-        print("[STATE] State writer stopped.")
+    main()

@@ -1,8 +1,10 @@
 # Project Summary — Biometric Tracking System using AI & Computer Vision
 
-**Students:** Prityanshu Yadav, Sarthak Senapati
+**Student:** Prityanshu Yadav  
 **Project Type:** B.Tech Final Year Project  
 **Date:** March 2025
+
+> This describes the project as it stood in March 2025. See [README.md](README.md) for how it works now.
 
 ---
 

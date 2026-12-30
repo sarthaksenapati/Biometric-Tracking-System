@@ -1,49 +1,39 @@
-# 🔹 Python cache
+# Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# 🔹 Virtual Environment
+*.py[cod]
 venv/
+.venv/
 env/
-ENV/
+.pytest_cache/
 
-# 🔹 Datasets (very large)
+# Private or generated: biometric data, local config, footage
+config.py
+.env
+*.db
+*.db-wal
+*.db-shm
+*.npy
+embeddings_db/
+unknown_persons_emb/
 datasets/
+tracker_state.json
+tracker_history.json
+tracker_admin.json
+unknown_persons.json
+alerts.json
 
-# 🔹 Model weights (large DL models)
+# Model weights
+weights/
 *.pt
 *.pth
+*.onnx
 *.h5
 
-# 🔹 Embeddings database (generated files)
-embeddings_db/
-*.npy
-
-# 🔹 Logs
+# Misc
 *.log
-
-# 🔹 OS files
-.DS_Store
-Thumbs.db
-
-# 🔹 VS Code settings (optional)
-.vscode/
-
-# 🔹 Jupyter checkpoints
-.ipynb_checkpoints/
-
-
-tracker_state.json
-
-
-# 🔹 Temporary files
 temp/
 tmp/
-
-config.py
-
-tracker_history.json
-unknown_persons.json
-tracker_state.json
+.DS_Store
+Thumbs.db
+.vscode/
+.ipynb_checkpoints/

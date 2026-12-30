@@ -1,11 +1,7 @@
-import threading
-from prometheus_client import start_http_server
-from core.tracker import LiveTracker
+"""Runs the tracker on the built-in webcam only."""
 
-# Start Prometheus metrics HTTP server for scraping
-METRICS_PORT = 8001
-start_http_server(METRICS_PORT)
-print(f"[METRICS] Prometheus metrics exposed on port {METRICS_PORT}")
+from run_tracker_multi import main
+from utils.config import CAMERA_ID
 
-tracker = LiveTracker(cam_id=0, source=0)
-tracker.run()
+if __name__ == "__main__":
+    main({0: CAMERA_ID}, {0: "Webcam"})
