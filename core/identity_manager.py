@@ -9,13 +9,16 @@ from utils.config import ACTIVE_WINDOW_S, SIGHTING_DEBOUNCE_S
 
 log = logging.getLogger(__name__)
 
-HANDOFF_MIN_GAP_S = 1.5     # less than this means overlapping camera views
+# Someone in view of two cameras at once is not moving between them. A move counts
+# only if the new camera has not seen them for this long.
+OVERLAP_S = 10.0
 
 
 class IdentityManager:
     def __init__(self, db: Database):
         self.db = db
         self._people: dict = {}
+        self._seen: dict = {}       # (person, cam_id) -> time last in view
         self._logged: dict = {}     # (person, cam_id) -> time of last saved sighting
 
     def update(self, name, known, cam_id, location, confidence, source,
@@ -24,10 +27,11 @@ class IdentityManager:
         prev = self._people.get(name)
         if prev and prev["cam_id"] != cam_id:
             gap = now - prev["last_seen"]
-            if gap > HANDOFF_MIN_GAP_S:
+            if now - self._seen.get((name, cam_id), 0) > OVERLAP_S:
                 self.db.add_handoff(name, prev["location"], location, round(gap, 1))
                 metrics.HANDOFFS.inc()
                 log.info("%s moved %s -> %s (%.1fs)", name, prev["location"], location, gap)
+        self._seen[(name, cam_id)] = now
         self._people[name] = {
             "name": name, "known": known, "cam_id": cam_id, "location": location,
             "last_seen": now, "confidence": round(float(confidence), 3),
@@ -45,6 +49,7 @@ class IdentityManager:
     def expire(self):
         cutoff = time.time() - ACTIVE_WINDOW_S
         self._people = {n: p for n, p in self._people.items() if p["last_seen"] >= cutoff}
+        self._seen = {k: t for k, t in self._seen.items() if t >= cutoff}
         self._logged = {k: t for k, t in self._logged.items() if t >= cutoff}
 
     def active(self) -> list[dict]:

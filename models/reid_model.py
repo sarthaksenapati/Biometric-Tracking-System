@@ -231,6 +231,11 @@ class ReIDModel:
         if missing or unexpected:
             raise RuntimeError(f"{path} does not match OSNet x1.0: "
                                f"missing={missing[:3]} unexpected={unexpected[:3]}")
+        # The published weights hold about 290,000 values too small to affect the
+        # result, but CPUs handle such "denormal" numbers several times slower.
+        with torch.no_grad():
+            for p in model.parameters():
+                p[p.abs() < 1e-20] = 0
         return model.to(self.device).eval()
 
     def get_embedding(self, image):

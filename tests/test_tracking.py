@@ -97,6 +97,18 @@ def test_moving_between_cameras_is_a_handoff(world):
     assert (move["from_loc"], move["to_loc"]) == ("Gate", "Hall")
 
 
+def test_overlapping_cameras_do_not_cause_repeated_moves(world):
+    world.db.save_embeddings("Asha", {"face": vector(1)})
+    world.t.matcher.refresh()
+    for _ in range(10):
+        world.see(0, face=vector(1), times=1)
+        world.see(1, face=vector(1), times=1)
+    assert len(world.db.handoffs()) == 1
+    world.clock.now += 20
+    world.see(0, face=vector(1), times=1)       # later, walks back
+    assert len(world.db.handoffs()) == 2
+
+
 def test_same_track_id_on_two_cameras_is_two_people(world):
     a = world.see(0, face=vector(1))["name"]
     b = world.see(1, face=vector(2))["name"]
