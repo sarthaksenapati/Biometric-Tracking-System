@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from core import overlay
 from core.appearance import clothing_colours, clothing_histogram
 from core.camera import CameraReader
 from core.enroller import Enroller
@@ -17,13 +18,13 @@ from core.matcher import Matcher
 from monitoring import metrics
 from monitoring.alerts import AlertManager
 from storage.db import Database
-from utils.config import (EMBED_INTERVAL_KNOWN_S, EMBED_INTERVAL_UNKNOWN_S, GAIT_FRAMES,
-                          GAIT_MIN_FRAMES, TRACK_TTL_S, VOTE_WINDOW)
+from utils.config import (COLOUR_WINDOW, EMBED_INTERVAL_KNOWN_S, EMBED_INTERVAL_UNKNOWN_S,
+                          GAIT_FRAMES, GAIT_MIN_FRAMES, TRACK_TTL_S, VOTE_WINDOW)
 
 log = logging.getLogger(__name__)
 
 UNKNOWN = "Unknown"
-PANEL_W, PANEL_H = 640, 480
+PANEL_W, PANEL_H = 640, 480         # per camera; a single camera gets a larger panel
 
 
 @dataclass
@@ -36,7 +37,13 @@ class Track:
     known: bool = False
     score: float = 0.0
     source: str = "none"
-    colours: tuple = (None, None)
+    colour_votes: deque = field(default_factory=lambda: deque(maxlen=COLOUR_WINDOW))
+
+    @property
+    def colours(self) -> tuple:
+        """The most common recent (upper, lower) readings; lighting shifts single ones."""
+        votes = [Counter(c for c in part if c) for part in zip(*self.colour_votes)]
+        return tuple(v.most_common(1)[0][0] if v else None for v in votes) or (None, None)
 
     def settle(self):
         """Take the majority of recent results, so one bad frame changes nothing."""
@@ -92,6 +99,7 @@ class MultiCameraTracker:
         self._seq = dict.fromkeys(cam_sources, 0)
         self._frames = dict.fromkeys(cam_sources, 0)
         self._panels: dict = {}
+        self._panel_size = (960, 720) if len(cam_sources) == 1 else (PANEL_W, PANEL_H)
         self._started = self._last_tick = time.time()
         self._last_prune = 0.0
         self._running = False
@@ -142,7 +150,7 @@ class MultiCameraTracker:
         if len(track.outlines) >= GAIT_MIN_FRAMES:
             gait = self.models.gait.get_embedding(list(track.outlines))
         cloth = clothing_histogram(crop, mask)
-        track.colours = clothing_colours(crop, mask)
+        track.colour_votes.append(clothing_colours(crop, mask))
 
         with metrics.STAGE.labels("match").time():
             name, score = self.matcher.identify(face, body, gait)
@@ -160,7 +168,9 @@ class MultiCameraTracker:
                     # A face that does not match. Enough of these overrule the name.
                     vote, score, source = (UNKNOWN, False), 0.0, "none"
                 else:
-                    label = self.enroller.observe(key, face, body)
+                    label = self.enroller.observe(
+                        key, face, body,
+                        may_be_new=not self.matcher.resembles_enrolled(face))
                     vote, score, source = (label or UNKNOWN, False), 0.0, "unknown"
         track.votes.append(vote)
         track.settle()
@@ -292,7 +302,8 @@ class MultiCameraTracker:
             new = reader.get_new(self._seq[cam_id])
             if new is None:
                 if display and not reader.online:
-                    self._panels[cam_id] = self._no_signal(cam_id)
+                    self._panels[cam_id] = overlay.offline_panel(
+                        self.locations[cam_id], *self._panel_size)
                 continue
             worked = True
             self._seq[cam_id], frame = new
@@ -303,30 +314,11 @@ class MultiCameraTracker:
                 log.exception("Could not process a frame from camera %s", cam_id)
                 continue
             if display:
-                self._panels[cam_id] = cv2.resize(
-                    self._draw(frame.copy(), results, cam_id), (PANEL_W, PANEL_H))
+                self._panels[cam_id] = overlay.camera_panel(
+                    frame, results, self.locations[cam_id], *self._panel_size)
         return worked
 
     # ── Display ──────────────────────────────────────────────────────────────
-
-    def _draw(self, frame, results, cam_id):
-        cv2.putText(frame, self.locations[cam_id], (10, 25),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.75, (255, 255, 0), 2)
-        for r in results:
-            x1, y1, x2, y2 = r["bbox"]
-            colour = ((0, 255, 0) if r["known"] else
-                      (0, 0, 255) if r["name"] == UNKNOWN else (0, 200, 255))
-            label = f"{r['name']} {r['score']:.2f} [{r['source']}]" if r["known"] else r["name"]
-            cv2.rectangle(frame, (x1, y1), (x2, y2), colour, 2)
-            cv2.putText(frame, label, (x1, max(y1 - 10, 15)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, colour, 2)
-        return frame
-
-    def _no_signal(self, cam_id):
-        panel = np.zeros((PANEL_H, PANEL_W, 3), dtype=np.uint8)
-        cv2.putText(panel, f"{self.locations[cam_id]}: no signal", (40, PANEL_H // 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 80, 200), 2)
-        return panel
 
     def _show(self):
         if self._panels:

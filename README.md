@@ -25,7 +25,8 @@ camera threads ──> YOLOv8n-seg + ByteTrack ──> face  (InsightFace buffal
    1. matches an enrolled person's face (plus body and gait)?      -> named
    2. looks like someone confirmed by face in the last 5 minutes?  -> named
    3. same unbroken track, now facing away?                        -> keeps the name
-   4. otherwise                                                    -> Person_N
+   4. three agreeing views of a face unlike anyone enrolled?       -> Person_N
+   5. otherwise                                                    -> Unknown, not logged
                        │
                        v
              SQLite ──> dashboard, API          tracker :8001/metrics ──> Prometheus ──> Grafana
@@ -78,7 +79,8 @@ python -m backend.register_gait             # gait, three walks
 
 ### Searching
 
-The dashboard's **Search** tab finds an enrolled person from a photo, and filters sightings by
+The dashboard's **Live** tab says who is in view and shows a timeline of who was where. The
+**Search** tab finds an enrolled person from a photo, and filters sightings by
 person, place, time and clothing colour. The API offers the same at `/search/image` and
 `/sightings`.
 
@@ -128,6 +130,8 @@ Read these with care:
 
 - On a laptop without an NVIDIA GPU, expect only a few frames per second, shared between cameras.
 - Nobody can be named until a camera has seen their face, at least about 24 pixels wide.
+- The detector sometimes takes a hand or an object for a person. It is boxed as `Unknown` but not
+  logged. Someone new whose face is never seen is not logged either.
 - Body matching relies largely on clothing, so it does not work from one day to the next.
 - The tracker, API and dashboard must run on one computer, because they share a SQLite file.
 

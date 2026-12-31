@@ -110,13 +110,13 @@ def test_overlapping_cameras_do_not_cause_repeated_moves(world):
 
 
 def test_same_track_id_on_two_cameras_is_two_people(world):
-    a = world.see(0, face=vector(1))["name"]
-    b = world.see(1, face=vector(2))["name"]
-    assert a != b
+    a = world.see(0, face=vector(1), times=6)["name"]
+    b = world.see(1, face=vector(2), times=6)["name"]
+    assert {a, b} == {"Person_1", "Person_2"}
 
 
 def test_naming_an_unknown_person(world):
-    label = world.see(face=vector(1), times=4)["name"]
+    label = world.see(face=vector(1), times=6)["name"]
     assert world.db.list_persons() == []            # nothing saved before naming
     cmd = world.db.send_command("name", label=label, name="  Asha   K ")
     world.t.tick()
@@ -124,6 +124,43 @@ def test_naming_an_unknown_person(world):
     assert world.db.sightings()[0]["person"] == "Asha K"
     assert world.see(face=near(vector(1)))["name"] == "Asha K"
     assert [p["name"] for p in world.t.people.active()] == ["Asha K"]
+
+
+def test_no_new_person_without_a_face(world):
+    """A hand held up to the camera can be detected as a person."""
+    r = world.see(face=None, body=vector(5), times=20)
+    assert (r["name"], r["known"]) == ("Unknown", False)
+    assert world.t.enroller.summary() == [] and world.db.sightings() == []
+    label = world.see(face=vector(1), body=vector(5), times=6)["name"]
+    assert label == "Person_1"
+    world.models.detectors[0].ids = [2]         # seen again from behind
+    assert world.see(face=None, body=near(vector(5)))["name"] == label
+
+
+def test_passing_bad_view_does_not_create_a_person(world):
+    world.see(face=vector(1), times=2)                  # too few readings
+    world.see(face=vector(2), times=2)                  # and these do not agree with them
+    assert world.t.enroller.summary() == []
+
+
+def test_poor_view_of_an_enrolled_person_is_not_a_new_person(world):
+    world.db.save_embeddings("Asha", {"face": vector(1)})
+    world.t.matcher.refresh()
+    poor = 0.33 * vector(1) + 0.94 * vector(7)          # too weak to name, too close to be new
+    assert world.see(face=poor, times=10)["name"] == "Unknown"
+    assert world.t.enroller.summary() == []
+    assert world.see(face=vector(1), times=6)["name"] == "Asha"
+    world.models.detectors[0].ids = [2]
+    assert world.see(face=vector(2), times=6)["name"] == "Person_1"      # a real stranger
+
+
+def test_one_odd_colour_reading_is_outvoted(world, monkeypatch):
+    readings = iter([("blue", None), ("blue", "black"), ("grey", None), ("blue", None)])
+    monkeypatch.setattr(multi_tracker, "clothing_colours", lambda c, m: next(readings))
+    world.see(face=vector(1), times=3)
+    assert world.t.tracks[(0, 1)].colours == ("blue", "black")
+    world.see(face=vector(1), times=1)
+    assert world.t.tracks[(0, 1)].colours == ("blue", "black")
 
 
 def test_bad_commands_are_reported(world):
@@ -152,13 +189,17 @@ def test_old_tracks_are_dropped(world):
 
 
 def test_enroller_groups_by_face_and_keeps_numbers_unique(db):
+    def watch(enroller, key, face):
+        return [enroller.observe(key, face, None) for _ in range(3)][-1]
     e = Enroller(db)
-    first = e.observe((0, 1), vector(1), None)
+    first = watch(e, (0, 1), vector(1))
     assert e.observe((1, 7), near(vector(1)), None) == first
-    assert e.observe((0, 1), vector(2), None) != first      # track jumped to someone else
+    second = watch(e, (0, 1), vector(2))                    # track jumped to someone else
+    assert (first, second) == ("Person_1", "Person_2")
+    assert watch(Enroller(db), (0, 1), vector(3)) == "Person_3"     # after a restart
+    e._people[first]["face"] = e._people[first]["face"][:2]
     with pytest.raises(ValueError):
         e.name(first, "Asha")                               # only two samples
-    assert Enroller(db).observe((0, 1), vector(3), None) not in (first, "Person_2")
 
 
 def test_camera_gives_each_frame_once_and_goes_offline(monkeypatch):

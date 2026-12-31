@@ -33,6 +33,7 @@ EMBEDDING_MODELS = {
 GALLERY_FUSION_WEIGHTS = {"face": 0.65, "body": 0.35, "gait": 0.01}
 MATCH_THRESHOLD        = 0.45
 MATCH_MARGIN           = 0.15   # required lead over the second-best person
+LOOKALIKE_FACE         = 0.25   # from here up to the threshold: maybe a poor view of them
 
 # Short-term re-identification of someone recently confirmed by face.
 CACHE_FUSION_WEIGHTS  = {"face": 0.60, "body": 0.35, "gait": 0.01, "cloth": 0.04}
@@ -53,6 +54,7 @@ EMBED_INTERVAL_KNOWN_S   = 2.0  # how often to re-check someone identified
 GAIT_FRAMES              = 30
 GAIT_MIN_FRAMES          = 10
 VOTE_WINDOW              = 7
+COLOUR_WINDOW            = 15    # clothing colour readings to take the majority of
 TRACK_TTL_S              = 30.0
 CAMERA_STALE_S           = 3.0  # no new frame for this long means offline
 CAMERA_RETRY_S           = 3.0

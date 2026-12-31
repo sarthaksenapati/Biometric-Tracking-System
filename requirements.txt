@@ -8,6 +8,7 @@ insightface==0.7.3
 onnxruntime==1.25.1
 opencv-python==4.13.0.92
 numpy==2.2.6
+pillow==10.4.0
 
 fastapi==0.115.0
 uvicorn

@@ -4,7 +4,7 @@ import logging
 
 from core.fusion_engine import FusionEngine
 from storage.db import Database
-from utils.config import MATCH_MARGIN, MATCH_THRESHOLD
+from utils.config import LOOKALIKE_FACE, MATCH_MARGIN, MATCH_THRESHOLD
 from utils.similarity import cosine_similarity
 
 log = logging.getLogger(__name__)
@@ -32,6 +32,11 @@ class Matcher:
     def threshold(self) -> float:
         """More enrolled people means more chances of a false match, so be stricter."""
         return MATCH_THRESHOLD + 0.02 * max(0, len(self.gallery) - 3)
+
+    def resembles_enrolled(self, face_emb) -> bool:
+        """Too weak to name, but close enough to be a poor view of someone enrolled."""
+        return any((cosine_similarity(face_emb, refs.get("face")) or 0.0) >= LOOKALIKE_FACE
+                   for refs in self.gallery.values())
 
     def identify(self, face_emb=None, body_emb=None, gait_emb=None) -> tuple[str, float]:
         if face_emb is None or not self.gallery:

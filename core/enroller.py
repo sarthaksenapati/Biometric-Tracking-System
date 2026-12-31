@@ -28,6 +28,7 @@ class Enroller:
         self.db = db
         self._people: dict = {}     # label -> {"face": [], "body": [], ...}
         self._tracks: dict = {}     # (cam_id, track_id) -> label
+        self._pending: dict = {}    # (cam_id, track_id) -> [(face, body)] not yet a person
 
     def _find(self, face, body) -> str | None:
         best_label, best = None, 0.0
@@ -42,8 +43,18 @@ class Enroller:
                 best_label, best = label, score
         return best_label
 
-    def observe(self, track_key, face, body) -> str | None:
-        """Returns a label such as 'Person_4', or None with nothing to go on."""
+    def _enough_to_be_new(self, track_key, face, body) -> bool:
+        """True once a track has given several faces in a row that agree."""
+        seen = self._pending.setdefault(track_key, [])
+        if seen and _similarity([f for f, _ in seen], face) < ENROLL_MATCH_FACE:
+            seen.clear()
+        seen.append((face, body))
+        return len(seen) >= ENROLL_MIN_FACES
+
+    def observe(self, track_key, face, body, may_be_new=True) -> str | None:
+        """Returns a label such as 'Person_4', or None if this is nobody seen before
+        and not yet clearly a new person. The detector can take a hand for a person,
+        and one bad view of a face matches nobody, so neither may start a new one."""
         if face is None and body is None:
             return None
         label = self._tracks.get(track_key)
@@ -56,10 +67,18 @@ class Enroller:
         if label is None:
             label = self._find(face, body)
         if label is None:
+            self._tracks.pop(track_key, None)
+            if face is None or not may_be_new or not self._enough_to_be_new(
+                    track_key, face, body):
+                return None
+            *earlier, _ = self._pending[track_key]      # the current one is added below
             label = f"Person_{self.db.next_unknown_number()}"
-            self._people[label] = {"face": [], "body": [], "first_seen": time.time()}
+            self._people[label] = {
+                "face": [f for f, _ in earlier],
+                "body": [b for _, b in earlier if b is not None], "first_seen": time.time()}
             log.info("New unknown person %s on camera %s", label, track_key[0])
         self._tracks[track_key] = label
+        self._pending.pop(track_key, None)
 
         person = self._people[label]
         person["last_seen"] = time.time()
@@ -85,6 +104,7 @@ class Enroller:
     def drop_tracks(self, keys):
         for key in keys:
             self._tracks.pop(key, None)
+            self._pending.pop(key, None)
 
     def expire(self):
         cutoff = time.time() - ENROLL_TTL_S
@@ -93,6 +113,7 @@ class Enroller:
     def reset(self):
         self._people.clear()
         self._tracks.clear()
+        self._pending.clear()
 
     def summary(self) -> list[dict]:
         return [{"label": k, "faces": len(p["face"]), "bodies": len(p["body"]),
